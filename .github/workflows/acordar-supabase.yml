@@ -9,8 +9,15 @@
 # banco, e hoje o app não tem usuários além do autor. Com gente usando, ele
 # não pausa sozinho; a janela perigosa é a revisão e as primeiras semanas.
 #
-# A chamada vai ao endpoint de saúde da autenticação, que é público e não
-# precisa de segredo — a chave publicável já vai dentro do binário do app.
+# A chamada é uma leitura de uma linha da tabela `trips` pela API REST, com a
+# chave publicável — que já vai dentro do binário do app, então não é segredo.
+# Sem sessão o RLS devolve lista vazia, mas a consulta roda no Postgres, e é
+# isso que conta como atividade.
+#
+# Até dezembro de 2026 o ping ia a /auth/v1/health. Respondeu 200 todo dia de
+# 27/10 a 24/11, e o projeto pausou mesmo assim em 25/11: o health da
+# autenticação não toca o banco, e o Supabase não contou aquilo como uso.
+# Servidor respondendo não é o mesmo que banco em uso.
 #
 # Ironia a não esquecer: o GitHub desativa workflow agendado em repositório
 # sem commits por 60 dias. A automação que impede o Supabase de pausar por
@@ -43,7 +50,10 @@ jobs:
       # lugares com o mesmo endereço é um lugar a mais para discordarem.
       - name: Chamar o servidor
         run: |
-          set -uo pipefail
+          # O GitHub roda isto com `bash -e`. Sem o +e, o curl que falha
+          # derruba o passo na hora e as mensagens abaixo nunca aparecem — a
+          # anotação fica só "exit code 6", sem dizer o que o 6 quer dizer.
+          set +e -uo pipefail
           url=$(grep -oE "SUPABASE_URL *= *'[^']+'" src/config/supabase.ts | cut -d"'" -f2)
           key=$(grep -oE "SUPABASE_PUBLISHABLE_KEY *= *'[^']+'" src/config/supabase.ts | cut -d"'" -f2)
           if [ -z "$url" ] || [ -z "$key" ]; then
@@ -53,12 +63,12 @@ jobs:
           echo "servidor: ${url#https://}"
 
           codigo=$(curl -s -o /tmp/resposta -w '%{http_code}' --max-time 30 \
-            -H "apikey: $key" "$url/auth/v1/health")
+            -H "apikey: $key" "$url/rest/v1/trips?select=id&limit=1")
           saiu=$?
 
           if [ $saiu -ne 0 ]; then
             echo "::error::não consegui falar com o servidor (curl saiu $saiu)."
-            echo "::error::Código 6 é nome que não resolve — provável projeto pausado."
+            echo "::error::Código 6 é nome que não resolve — provável projeto pausado. Restaure no painel do Supabase."
             exit 1
           fi
           if [ "$codigo" != "200" ]; then
